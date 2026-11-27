@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   Conversation,
   ConversationStatus,
@@ -15,11 +15,33 @@ function formatTime(iso: string | null | undefined): string {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+function getInitials(label: string): string {
+  const cleaned = label.trim();
+  if (!cleaned) return '?';
+  if (cleaned.startsWith('+')) return cleaned.slice(-2);
+  const parts = cleaned.split(/\s+/);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return cleaned.slice(0, 2).toUpperCase();
+}
+
 function makeClientRef(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `web_${crypto.randomUUID()}`;
   }
   return `web_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function BrandLogo() {
+  return (
+    <div className="brand-mark">
+      <span className="brand-icon" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </svg>
+      </span>
+      Switchboard
+    </div>
+  );
 }
 
 export function App() {
@@ -33,6 +55,8 @@ export function App() {
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [convLoading, setConvLoading] = useState(false);
   const [convError, setConvError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'all' | ConversationStatus>('all');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const [selectedContact, setSelectedContact] = useState<string | null>(null);
   const [selectedConv, setSelectedConv] = useState<Conversation | null>(null);
@@ -55,7 +79,7 @@ export function App() {
 
   selectedContactRef.current = selectedContact;
 
-  // 1. Check current session
+  // Check current session
   useEffect(() => {
     let active = true;
     setAuthLoading(true);
@@ -89,7 +113,7 @@ export function App() {
     };
   }, []);
 
-  // 2. Load conversations for active workspace
+  // Load conversations for active workspace
   const loadConversations = useCallback(
     async (ws: string, cursor?: string | null) => {
       if (!ws) return;
@@ -132,7 +156,7 @@ export function App() {
     void loadConversations(workspace);
   }, [me, workspace, loadConversations]);
 
-  // 3. Load messages for selected contact
+  // Load messages for selected contact
   const loadThread = useCallback(async (ws: string, contact: string) => {
     setMsgLoading(true);
     setMsgError(null);
@@ -170,7 +194,7 @@ export function App() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
 
-  // 4. WebSocket connection with automatic reconnect + after=<seq> replay
+  // Real-time WebSocket with automatic reconnect + after=<seq> replay
   useEffect(() => {
     if (!me || !workspace) return;
     let closed = false;
@@ -292,6 +316,18 @@ export function App() {
       socket?.close();
     };
   }, [me, workspace]);
+
+  const filteredConversations = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return conversations.filter((c) => {
+      if (statusFilter !== 'all' && c.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        c.contact.toLowerCase().includes(q) ||
+        (c.lastMessagePreview ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [conversations, statusFilter, searchQuery]);
 
   const handleLogin = () => {
     setLoggingIn(true);
@@ -421,11 +457,9 @@ export function App() {
     return (
       <div className="login-shell">
         <div className="login-card">
-          <div className="brand-mark">
-            <span className="brand-dot" />
-            Switchboard
-          </div>
-          <p>Checking session…</p>
+          <BrandLogo />
+          <h1 className="login-title">Signing you in</h1>
+          <p className="login-subtitle">Checking your active workspace session…</p>
         </div>
       </div>
     );
@@ -435,11 +469,11 @@ export function App() {
     return (
       <div className="login-shell">
         <div className="login-card">
-          <div className="brand-mark">
-            <span className="brand-dot" />
-            Switchboard
-          </div>
-          <p>Sign in with your workspace identity provider to open the shared team inbox.</p>
+          <BrandLogo />
+          <h1 className="login-title">Welcome to Switchboard</h1>
+          <p className="login-subtitle">
+            Sign in with your workspace identity provider to view live customer conversations and reply.
+          </p>
           {authError && <div className="alert alert-error">{authError}</div>}
           <button
             type="button"
@@ -447,7 +481,7 @@ export function App() {
             onClick={handleLogin}
             disabled={loggingIn}
           >
-            {loggingIn ? 'Redirecting…' : 'Sign in'}
+            {loggingIn ? 'Redirecting to identity provider…' : 'Sign in'}
           </button>
         </div>
       </div>
@@ -463,24 +497,25 @@ export function App() {
       <aside className="sidebar">
         <div className="sidebar-top">
           <div className="sidebar-header-row">
-            <div className="brand-mark">
-              <span className="brand-dot" />
-              Switchboard
-            </div>
+            <BrandLogo />
             <span className={`ws-pill ${wsState === 'connected' ? 'ws-live' : 'ws-reconnecting'}`}>
+              <span className="ws-dot" />
               {wsState === 'connected' ? 'Live' : 'Reconnecting'}
             </span>
           </div>
 
-          <div className="user-row">
-            <div className="user-meta">
-              <div className="user-name">{me.name}</div>
-              <div className="user-email">
-                {me.email}
-                {activeMembership ? ` · ${activeMembership.role}` : ''}
+          <div className="user-card">
+            <div className="user-left">
+              <span className="avatar">{getInitials(me.name)}</span>
+              <div className="user-meta">
+                <div className="user-name">{me.name}</div>
+                <div className="user-email">
+                  {me.email}
+                  {activeMembership ? ` · ${activeMembership.role}` : ''}
+                </div>
               </div>
             </div>
-            <button type="button" className="btn" onClick={handleLogout}>
+            <button type="button" className="btn btn-ghost" onClick={handleLogout}>
               Logout
             </button>
           </div>
@@ -499,6 +534,31 @@ export function App() {
               ))}
             </select>
           )}
+
+          <div className="sidebar-controls">
+            <input
+              type="search"
+              className="search-input"
+              placeholder="Search contacts or previews…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label="Filter conversations"
+            />
+            <div className="filter-tabs" role="tablist" aria-label="Conversation status filter">
+              {(['all', 'open', 'closed'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={statusFilter === tab}
+                  className={`filter-tab ${statusFilter === tab ? 'active' : ''}`}
+                  onClick={() => setStatusFilter(tab)}
+                >
+                  {tab === 'all' ? 'All' : tab === 'open' ? 'Open' : 'Closed'}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
         <div className="conv-list">
@@ -510,30 +570,37 @@ export function App() {
           {convLoading && conversations.length === 0 && (
             <div className="empty-state">Loading conversations…</div>
           )}
-          {!convLoading && conversations.length === 0 && !convError && (
-            <div className="empty-state">No conversations yet in {workspace}.</div>
+          {!convLoading && filteredConversations.length === 0 && !convError && (
+            <div className="empty-state">
+              {conversations.length === 0
+                ? `No conversations yet in ${workspace}.`
+                : 'No conversations match your filter.'}
+            </div>
           )}
-          {conversations.map((c) => (
+          {filteredConversations.map((c) => (
             <button
               key={c.contact}
               type="button"
               className={`conv-item ${selectedContact === c.contact ? 'active' : ''}`}
               onClick={() => setSelectedContact(c.contact)}
             >
-              <div className="conv-row-top">
-                <span className="conv-contact">{c.contact}</span>
-                <span className="conv-time">{formatTime(c.lastMessageAt)}</span>
-              </div>
-              <div className="conv-preview">{c.lastMessagePreview || 'No messages yet'}</div>
-              <div className="conv-badges">
-                <span className={`badge ${c.status === 'open' ? 'badge-open' : 'badge-closed'}`}>
-                  {c.status}
-                </span>
-                {c.assignee && (
-                  <span className={`badge ${c.assignee === me.sub ? 'badge-mine' : ''}`}>
-                    {c.assignee === me.sub ? 'Assigned to you' : c.assignee}
+              <span className="avatar avatar-contact">{getInitials(c.contact)}</span>
+              <div className="conv-body">
+                <div className="conv-row-top">
+                  <span className="conv-contact">{c.contact}</span>
+                  <span className="conv-time">{formatTime(c.lastMessageAt)}</span>
+                </div>
+                <div className="conv-preview">{c.lastMessagePreview || 'No messages yet'}</div>
+                <div className="conv-badges">
+                  <span className={`badge ${c.status === 'open' ? 'badge-open' : 'badge-closed'}`}>
+                    {c.status === 'open' ? 'Open' : 'Closed'}
                   </span>
-                )}
+                  {c.assignee && (
+                    <span className={`badge ${c.assignee === me.sub ? 'badge-mine' : ''}`}>
+                      {c.assignee === me.sub ? 'Claimed by you' : c.assignee}
+                    </span>
+                  )}
+                </div>
               </div>
             </button>
           ))}
@@ -554,8 +621,9 @@ export function App() {
 
       <main className="main-panel">
         {!selectedContact ? (
-          <div className="empty-state" style={{ margin: 'auto' }}>
-            Select a conversation to view messages and reply.
+          <div className="empty-state empty-thread">
+            <h3>Select a conversation</h3>
+            <p>Choose a contact from the left sidebar to read their messages, claim ownership, or reply.</p>
           </div>
         ) : (
           <>
@@ -568,6 +636,7 @@ export function App() {
                 >
                   Back
                 </button>
+                <span className="avatar avatar-contact">{getInitials(selectedContact)}</span>
                 <h2>{selectedContact}</h2>
                 {activeConv && (
                   <span
@@ -575,7 +644,7 @@ export function App() {
                       activeConv.status === 'open' ? 'badge-open' : 'badge-closed'
                     }`}
                   >
-                    {activeConv.status}
+                    {activeConv.status === 'open' ? 'Open' : 'Closed'}
                   </span>
                 )}
                 {activeConv?.assignee && (
@@ -611,7 +680,7 @@ export function App() {
                       ? 'Updating…'
                       : activeConv.status === 'open'
                         ? 'Close'
-                        : 'Reopen'}
+                        : 'Open'}
                   </button>
                 )}
               </div>
@@ -639,9 +708,7 @@ export function App() {
                     {m.kind === 'outbound' && m.status && (
                       <>
                         <span>·</span>
-                        <span className={m.status === 'failed' ? 'status-failed' : ''}>
-                          {m.status}
-                        </span>
+                        <span className={`status-${m.status}`}>{m.status}</span>
                       </>
                     )}
                   </div>
@@ -675,6 +742,7 @@ export function App() {
                   {replyLoading ? 'Sending…' : 'Send'}
                 </button>
               </div>
+              <div className="composer-hint">Press Enter to send · Shift+Enter for a new line</div>
             </form>
           </>
         )}
